@@ -91,6 +91,8 @@ To build the app and generate a downloadable `.dmg` installer automatically, fol
    ```
    *(Alternatively, if you do not want to alter permissions, you can force run it by typing `bash build.sh`)*
 
+**Requirements:** macOS 14.2+ and a full **Xcode** installation (not just the Command Line Tools). Recent SwiftUI SDKs implement `@State` and friends as macros stored in `libSwiftUIMacros.dylib`, which only ships with Xcode. `build.sh` automatically picks an installed Xcode, so no `xcode-select` change is required — but if Xcode is missing it stops with a clear message instead of a cryptic macro error.
+
 The script will automatically compile your code, scale your custom high-resolution logo into a native Apple `.icns` file, apply an ad-hoc local signature, and package the app into a compressed, ready-to-run **`Volly.dmg`**!
 
 ---
