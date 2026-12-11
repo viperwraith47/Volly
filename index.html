@@ -1,0 +1,822 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080a09">
+  <meta name="description" content="Volly is a native macOS menu-bar mixer for per-app volume, 200% boost, instant mute, and output routing. It uses CoreAudio process taps, with no virtual audio drivers.">
+  <meta property="og:title" content="Volly — Per-app volume for macOS">
+  <meta property="og:description" content="Set the volume, boost, mute state, and output device for every app on your Mac.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/icons/volly-256.png">
+  <title>Volly — Per-app volume for macOS</title>
+  <link rel="icon" href="assets/icons/volly-64.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080a09;
+      --bg-raised: #0d100e;
+      --panel: #111512;
+      --panel-glass: rgba(19, 24, 21, .82);
+      --text: #f1f5ed;
+      --muted: #9eaaa0;
+      --subtle: #8b968c;
+      --line: rgba(236, 255, 238, .11);
+      --line-strong: rgba(236, 255, 238, .18);
+      --accent: #b7f36b;
+      --accent-hover: #c6fa8b;
+      --accent-ink: #17210c;
+      --orange: #ffbd73;
+      --blue: #9bc2ff;
+      --red: #ff8d85;
+      --radius-sm: 9px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --shadow: 0 32px 90px rgba(0, 0, 0, .48);
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+      --mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(ellipse 75% 42% at 50% -4%, rgba(183, 243, 107, .09), transparent 72%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font: inherit; }
+    button, a, input, select { -webkit-tap-highlight-color: transparent; }
+    a { color: inherit; }
+    img { display: block; max-width: 100%; }
+    button { color: inherit; }
+    ::selection { background: var(--accent); color: var(--accent-ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+    .shell { width: min(1180px, calc(100% - 48px)); margin-inline: auto; }
+    .skip-link {
+      position: fixed;
+      top: 10px;
+      left: 16px;
+      z-index: 100;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+      text-decoration: none;
+      transform: translateY(-160%);
+    }
+    .skip-link:focus { transform: translateY(0); }
+
+    .site-header {
+      position: fixed;
+      inset: 0 0 auto;
+      z-index: 20;
+      height: 66px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(8, 10, 9, .82);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+    }
+    .nav { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 28px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 720; letter-spacing: -.02em; text-decoration: none; }
+    .brand img { width: 30px; height: 30px; border-radius: 8px; }
+    .nav-links { display: flex; align-items: center; gap: 28px; }
+    .nav-links > a:not(.btn) {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 560;
+      text-decoration: none;
+      transition: color .18s ease;
+    }
+    .nav-links > a:not(.btn):hover { color: var(--text); }
+
+    .btn {
+      min-height: 46px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 0 18px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform .18s ease, background .18s ease, border-color .18s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn:active { transform: translateY(0); }
+    .btn-primary { background: var(--accent); color: var(--accent-ink); }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { border-color: var(--line-strong); background: rgba(255,255,255,.025); color: var(--text); }
+    .btn-secondary:hover { border-color: rgba(236,255,238,.3); background: rgba(255,255,255,.05); }
+    .btn-dark { background: var(--accent-ink); color: var(--text); }
+    .btn-dark:hover { background: #223117; }
+    .btn-small { min-height: 38px; padding-inline: 15px; border-radius: 8px; font-size: 13px; }
+    .btn svg { width: 15px; height: 15px; }
+
+    .hero {
+      position: relative;
+      overflow: hidden;
+      padding: 154px 0 72px;
+      text-align: center;
+    }
+    .hero::before {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background-image:
+        linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+      background-size: 54px 54px;
+      mask-image: linear-gradient(to bottom, black, transparent 78%);
+      -webkit-mask-image: linear-gradient(to bottom, black, transparent 78%);
+      content: "";
+    }
+    .hero-copy { max-width: 880px; margin-inline: auto; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      margin: 0 0 22px;
+      color: var(--accent);
+      font: 500 12px var(--mono);
+      letter-spacing: .01em;
+    }
+    .eyebrow-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 5px rgba(183,243,107,.09); }
+    h1, h2, h3, p { margin-top: 0; }
+    h1, h2, h3 { text-wrap: balance; }
+    h1 {
+      margin-bottom: 24px;
+      font-size: clamp(48px, 6.4vw, 78px);
+      font-weight: 650;
+      letter-spacing: -.06em;
+      line-height: 1.02;
+    }
+    h1 span { color: var(--accent); }
+    .hero-lead {
+      max-width: 650px;
+      margin: 0 auto;
+      color: var(--muted);
+      font-size: 18px;
+      line-height: 1.75;
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 11px; margin-top: 30px; }
+    .hero-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 22px; margin-top: 22px; color: var(--subtle); font: 12px var(--mono); }
+    .hero-facts span { display: inline-flex; align-items: center; gap: 8px; }
+    .hero-facts span + span::before { color: #3e493f; content: "/"; margin-right: 14px; }
+
+    .product-stage {
+      position: relative;
+      max-width: 940px;
+      margin: 60px auto 0;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-lg);
+      background: #0c0f0d;
+      box-shadow: var(--shadow);
+      text-align: left;
+    }
+    .menu-bar {
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 14px;
+      border-bottom: 1px solid rgba(255,255,255,.08);
+      background: rgba(255,255,255,.055);
+      color: #d8dfd7;
+      font-size: 10px;
+    }
+    .menu-left, .menu-right { display: flex; align-items: center; gap: 16px; white-space: nowrap; }
+    .menu-left svg { width: 12px; height: 15px; }
+    .menu-right { color: #b7c0b7; font-size: 9px; }
+    .menu-volly { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 5px; background: rgba(183,243,107,.15); color: var(--accent); font-weight: 700; }
+    .menu-volly svg { width: 11px; height: 11px; }
+    .desktop {
+      position: relative;
+      min-height: 492px;
+      padding: 28px 28px 0;
+      background:
+        radial-gradient(circle at 22% 18%, rgba(183,243,107,.11), transparent 32%),
+        radial-gradient(circle at 84% 80%, rgba(95,140,190,.1), transparent 35%),
+        linear-gradient(145deg, #121713, #0a0d0b);
+    }
+    .desktop::before {
+      position: absolute;
+      inset: 0;
+      background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+      background-size: 42px 42px;
+      content: "";
+    }
+    .volly-window {
+      position: relative;
+      width: min(100%, 356px);
+      margin: 0 auto;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,.17);
+      border-radius: 17px;
+      background: rgba(20, 25, 22, .92);
+      box-shadow: 0 28px 70px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.07);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+    }
+    .volly-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid var(--line); }
+    .volly-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 760; }
+    .volly-title img { width: 21px; height: 21px; border-radius: 6px; }
+    .live { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 5px; background: rgba(183,243,107,.1); color: var(--accent); font-size: 9px; font-weight: 700; }
+    .live i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: pulse 2.4s ease-in-out infinite; }
+    .app-list { display: grid; gap: 9px; padding: 12px; }
+    .app-row { padding: 11px; border: 1px solid rgba(255,255,255,.07); border-radius: 11px; background: rgba(255,255,255,.035); transition: border-color .18s ease, background .18s ease; }
+    .app-row:hover { border-color: rgba(255,255,255,.14); background: rgba(255,255,255,.055); }
+    .app-top { display: flex; align-items: center; gap: 9px; }
+    .app-icon { width: 29px; height: 29px; flex: 0 0 29px; border-radius: 7px; object-fit: contain; }
+    .app-name { min-width: 0; flex: 1; }
+    .app-name strong { display: block; overflow: hidden; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .app-name small { display: block; color: var(--subtle); font: 8px var(--mono); }
+    .volume-value { color: var(--accent); font: 700 11px var(--mono); }
+    .volume-value.boosted { color: var(--orange); }
+    .app-controls { display: flex; align-items: center; gap: 9px; margin-top: 10px; }
+    .mute {
+      width: 25px;
+      height: 25px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 25px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(255,255,255,.06);
+      cursor: pointer;
+    }
+    .mute:hover { background: rgba(255,255,255,.11); }
+    .mute svg { width: 12px; height: 12px; }
+    .mute .icon-muted, .app-row.is-muted .icon-sound { display: none; }
+    .app-row.is-muted .icon-muted { display: block; color: var(--red); }
+    .app-row.is-muted .mute { background: rgba(255,141,133,.12); }
+    .volume {
+      --fill: 40%;
+      width: 100%;
+      height: 4px;
+      margin: 0;
+      border-radius: 999px;
+      appearance: none;
+      -webkit-appearance: none;
+      background: linear-gradient(to right, var(--accent) var(--fill), rgba(255,255,255,.13) var(--fill));
+      cursor: pointer;
+    }
+    .volume.boosted { background: linear-gradient(to right, var(--orange) var(--fill), rgba(255,255,255,.13) var(--fill)); }
+    .volume::-webkit-slider-thumb { width: 13px; height: 13px; border: 2px solid #172019; border-radius: 50%; appearance: none; -webkit-appearance: none; background: var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+    .volume.boosted::-webkit-slider-thumb { background: var(--orange); }
+    .volume::-moz-range-thumb { width: 10px; height: 10px; border: 2px solid #172019; border-radius: 50%; background: var(--accent); }
+    .boost-badge { padding: 2px 5px; border-radius: 4px; background: var(--orange); color: #2c1b08; font-size: 7px; font-weight: 800; text-transform: uppercase; }
+    .route-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+    .route-select {
+      max-width: 100%;
+      padding: 3px 22px 3px 7px;
+      border: 0;
+      border-radius: 5px;
+      background: rgba(255,255,255,.055);
+      color: var(--muted);
+      font-size: 8px;
+      cursor: pointer;
+    }
+    .volly-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 15px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 9px; }
+    .device-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .settings-glyph { font-size: 13px; color: var(--muted); }
+
+    .spec-strip { border-block: 1px solid var(--line); background: rgba(255,255,255,.018); }
+    .spec-grid { display: grid; grid-template-columns: repeat(4, 1fr); }
+    .spec {
+      min-width: 0;
+      padding: 25px 24px;
+      border-left: 1px solid var(--line);
+    }
+    .spec:last-child { border-right: 1px solid var(--line); }
+    .spec span { display: block; margin-bottom: 5px; color: var(--subtle); font: 10px var(--mono); }
+    .spec strong { display: block; overflow: hidden; font-size: 14px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+
+    .section { padding-block: 112px; scroll-margin-top: 66px; }
+    .section-head { max-width: 680px; margin-bottom: 46px; }
+    .section-kicker { margin-bottom: 14px; color: var(--accent); font: 12px var(--mono); }
+    h2 { margin-bottom: 17px; font-size: clamp(38px, 4.6vw, 58px); font-weight: 610; letter-spacing: -.05em; line-height: 1.06; }
+    .section-head > p:last-child { margin-bottom: 0; color: var(--muted); font-size: 17px; line-height: 1.8; }
+
+    .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 15px; }
+    .card {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      background: var(--panel);
+      transition: transform .2s ease, border-color .2s ease;
+    }
+    .card:hover { transform: translateY(-3px); border-color: var(--line-strong); }
+    .card-wide { grid-column: span 7; }
+    .card-narrow { grid-column: span 5; }
+    .card-tag { display: inline-block; margin-bottom: 22px; color: var(--subtle); font: 11px var(--mono); }
+    .card h3 { margin-bottom: 10px; font-size: 23px; font-weight: 610; letter-spacing: -.025em; line-height: 1.25; }
+    .card p { max-width: 490px; margin-bottom: 0; color: var(--muted); font-size: 14px; line-height: 1.75; }
+    .boost-layout { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 20px; }
+    .boost-number { color: var(--accent); font: 500 clamp(74px, 9vw, 112px)/.9 var(--mono); letter-spacing: -.1em; }
+    .boost-caption { margin-top: 12px; color: var(--subtle); font: 11px var(--mono); text-align: right; }
+    .level-meter { height: 74px; display: flex; align-items: end; gap: 4px; margin-top: 30px; }
+    .level-meter i { width: 100%; min-width: 4px; height: var(--level); border-radius: 3px 3px 1px 1px; background: rgba(183,243,107,.22); }
+    .level-meter i:nth-last-child(-n+6) { background: var(--accent); }
+    .route-map { display: grid; gap: 9px; margin-top: 26px; }
+    .route-line { display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr); align-items: center; gap: 8px; }
+    .route-app, .route-device { min-width: 0; display: flex; align-items: center; gap: 8px; padding: 9px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.025); font-size: 10px; }
+    .route-app img { width: 20px; height: 20px; border-radius: 5px; }
+    .route-app span, .route-device span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .route-arrow { color: var(--accent); font: 15px var(--mono); text-align: center; }
+    .route-device { color: var(--muted); }
+    .rename-demo { margin-top: 26px; padding: 15px; border: 1px solid var(--line); border-radius: 11px; background: rgba(0,0,0,.18); }
+    .rename-old { color: var(--subtle); font: 11px var(--mono); text-decoration: line-through; }
+    .rename-new { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 14px; font-weight: 620; }
+    .saved-tag { padding: 3px 7px; border-radius: 5px; background: rgba(183,243,107,.1); color: var(--accent); font: 9px var(--mono); }
+    .driver-layout { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 28px; }
+    .zero { color: var(--accent); font: 500 96px/.9 var(--mono); letter-spacing: -.12em; }
+    .driver-list { display: grid; gap: 0; margin-top: 22px; }
+    .driver-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+    .driver-row:last-child { border-bottom: 0; }
+    .driver-row span:first-child { color: var(--muted); }
+    .driver-row span:last-child { color: var(--accent); font: 10px var(--mono); }
+
+    .code-section { border-block: 1px solid var(--line); background: var(--bg-raised); }
+    .code-grid { display: grid; grid-template-columns: .9fr 1.1fr; align-items: center; gap: 70px; }
+    .steps { display: grid; margin-top: 32px; }
+    .step { display: grid; grid-template-columns: 35px 1fr; gap: 14px; padding: 18px 0; border-top: 1px solid var(--line); }
+    .step:last-child { border-bottom: 1px solid var(--line); }
+    .step-num { color: var(--accent); font: 11px var(--mono); }
+    .step h3 { margin-bottom: 5px; font-size: 16px; font-weight: 620; letter-spacing: -.01em; }
+    .step p { margin-bottom: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+    .code-window { overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: #090b0a; box-shadow: 0 24px 60px rgba(0,0,0,.28); }
+    .code-bar { display: flex; align-items: center; justify-content: space-between; padding: 12px 15px; border-bottom: 1px solid var(--line); color: var(--subtle); font: 10px var(--mono); }
+    .window-dots { display: flex; gap: 5px; }
+    .window-dots i { width: 7px; height: 7px; border-radius: 50%; background: #394139; }
+    .code-window pre { overflow-x: auto; margin: 0; padding: 24px; color: #d5ddd3; font: 12px/1.85 var(--mono); tab-size: 2; }
+    .code-comment { color: #89948a; }
+    .code-keyword { color: #c6d7b0; }
+    .code-type { color: var(--blue); }
+    .code-value { color: var(--accent); }
+    .code-string { color: var(--orange); }
+
+    .privacy-grid { display: grid; grid-template-columns: .9fr 1.1fr; align-items: start; gap: 80px; }
+    .privacy-copy p { color: var(--muted); font-size: 16px; line-height: 1.85; }
+    .privacy-copy .text-link { color: var(--accent); font-weight: 650; text-underline-offset: 4px; }
+    .privacy-table { border-top: 1px solid var(--line-strong); }
+    .privacy-row { display: grid; grid-template-columns: 150px 1fr; gap: 22px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+    .privacy-row span:first-child { color: var(--subtle); font: 11px var(--mono); }
+    .privacy-row span:last-child { color: #d8dfd6; font-size: 14px; }
+
+    .download-section { padding-top: 20px; }
+    .download-card { display: flex; align-items: center; justify-content: space-between; gap: 36px; padding: 52px; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); }
+    .download-card h2 { max-width: 650px; margin-bottom: 12px; }
+    .download-card p { max-width: 590px; margin-bottom: 0; color: #344322; font-size: 15px; }
+    .download-card .btn { flex: 0 0 auto; min-height: 52px; padding-inline: 23px; }
+    .install-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; margin-top: 46px; }
+    .install-item { padding-top: 18px; border-top: 1px solid var(--line-strong); }
+    .install-item span { color: var(--accent); font: 11px var(--mono); }
+    .install-item h3 { margin: 12px 0 8px; font-size: 17px; font-weight: 620; }
+    .install-item p { margin-bottom: 0; color: var(--muted); font-size: 13px; line-height: 1.75; }
+    .install-item code { color: #dce5d7; font: 11px var(--mono); overflow-wrap: anywhere; }
+
+    .site-footer { padding-block: 30px; border-top: 1px solid var(--line); }
+    .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; color: var(--subtle); font-size: 12px; }
+    .footer-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 650; }
+    .footer-brand img { width: 20px; height: 20px; border-radius: 5px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 20px; }
+    .footer-links a { color: var(--muted); text-decoration: none; }
+    .footer-links a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+    @keyframes pulse { 50% { opacity: .35; } }
+    @keyframes enter { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+    .hero-copy { animation: enter .65s cubic-bezier(.2,.75,.25,1) both; }
+    .product-stage { animation: enter .7s .12s cubic-bezier(.2,.75,.25,1) both; }
+
+    @media (max-width: 960px) {
+      .hero { padding-top: 136px; }
+      .code-grid, .privacy-grid { gap: 42px; }
+      .download-card { padding: 40px; }
+      .boost-layout { grid-template-columns: 1fr; }
+      .boost-caption { text-align: left; }
+    }
+    @media (max-width: 780px) {
+      .nav-links > a:not(.btn) { display: none; }
+      .hero { padding-top: 122px; }
+      h1 { font-size: clamp(44px, 11vw, 64px); }
+      .hero-lead { font-size: 16px; }
+      .product-stage { margin-top: 44px; }
+      .desktop { min-height: 470px; padding: 22px 18px 0; }
+      .spec-grid { grid-template-columns: repeat(2, 1fr); }
+      .spec:nth-child(3) { border-top: 1px solid var(--line); }
+      .spec:nth-child(4) { border-top: 1px solid var(--line); border-right: 1px solid var(--line); }
+      .section { padding-block: 82px; }
+      .card-wide, .card-narrow { grid-column: span 12; }
+      .code-grid, .privacy-grid { grid-template-columns: 1fr; }
+      .download-card { align-items: flex-start; flex-direction: column; padding: 34px; }
+      .install-grid { grid-template-columns: 1fr; gap: 24px; }
+      .footer-inner { align-items: flex-start; flex-direction: column; }
+    }
+    @media (max-width: 520px) {
+      .shell { width: min(100% - 32px, 1180px); }
+      .site-header { height: 60px; }
+      .brand { font-size: 16px; }
+      .brand img { width: 27px; height: 27px; }
+      .nav-links .btn { min-height: 35px; padding-inline: 12px; font-size: 12px; }
+      .hero { padding: 108px 0 52px; }
+      .eyebrow { font-size: 10px; }
+      h1 { font-size: clamp(41px, 13vw, 56px); letter-spacing: -.055em; }
+      .hero-actions { flex-direction: column; }
+      .hero-actions .btn { width: 100%; }
+      .hero-facts { gap: 7px 12px; font-size: 10px; }
+      .hero-facts span + span::before { margin-right: 4px; }
+      .product-stage { border-radius: 15px; }
+      .menu-left span, .menu-right > span:not(.menu-volly) { display: none; }
+      .desktop { min-height: 454px; padding: 18px 10px 0; }
+      .volly-window { width: 100%; }
+      .spec { padding: 20px 15px; }
+      .spec strong { font-size: 12px; }
+      .section { padding-block: 68px; }
+      .section-head { margin-bottom: 30px; }
+      .section-head > p:last-child { font-size: 15px; }
+      .card { padding: 23px; }
+      .boost-layout, .driver-layout { grid-template-columns: 1fr; }
+      .boost-number, .zero { font-size: 78px; }
+      .route-line { grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); gap: 5px; }
+      .route-app, .route-device { padding: 8px 6px; font-size: 9px; }
+      .code-window pre { padding: 18px; font-size: 10px; }
+      .privacy-row { grid-template-columns: 1fr; gap: 5px; }
+      .download-card { padding: 28px 24px; }
+      .download-card .btn { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="shell nav">
+      <a class="brand" href="#top" aria-label="Volly home">
+        <img src="assets/icons/volly-128.png" alt="">
+        <span>Volly</span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#privacy">Privacy</a>
+        <a class="btn btn-primary btn-small" href="https://github.com/viperwraith47/Volly/releases/download/v1.2/Volly_v1.2.dmg" target="_blank" rel="noopener noreferrer">Download Volly</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="shell">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Volly 1.2 for macOS</p>
+          <h1 id="hero-title">Per-app volume<br>for <span>your Mac.</span></h1>
+          <p class="hero-lead">Volly is a native menu-bar mixer that sets the volume, boost, mute state, and output device for every app. CoreAudio process taps do the work, with no virtual audio drivers.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/viperwraith47/Volly/releases/download/v1.2/Volly_v1.2.dmg" target="_blank" rel="noopener noreferrer">
+              Download Volly
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M3 12.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/viperwraith47/Volly" target="_blank" rel="noopener noreferrer">View source</a>
+          </div>
+          <div class="hero-facts" aria-label="Product facts">
+            <span>macOS 14.2+</span>
+            <span>200% volume boost</span>
+            <span>Free · Source available</span>
+          </div>
+        </div>
+
+        <div class="product-stage" aria-label="Interactive preview of the Volly menu-bar mixer">
+          <div class="menu-bar" aria-hidden="true">
+            <div class="menu-left">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.05 12.54c-.03-2.89 2.36-4.28 2.47-4.35a5.3 5.3 0 0 0-4.17-2.26c-1.76-.18-3.46 1.05-4.36 1.05-.9 0-2.28-1.03-3.75-1-1.93.03-3.7 1.12-4.7 2.85-2 3.47-.51 8.6 1.44 11.42.95 1.38 2.08 2.92 3.57 2.86 1.43-.06 1.98-.93 3.71-.93s2.22.93 3.74.9c1.54-.03 2.52-1.4 3.46-2.79a11.4 11.4 0 0 0 1.57-3.23 5.1 5.1 0 0 1-3.02-4.52h.04ZM14.14 4.1A5.14 5.14 0 0 0 15.32.34a5.26 5.26 0 0 0-3.4 1.76 4.9 4.9 0 0 0-1.2 3.63 4.34 4.34 0 0 0 3.42-1.63Z"/></svg>
+              <span>Finder</span><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span>
+            </div>
+            <div class="menu-right">
+              <span>Wed 10:41</span>
+              <span class="menu-volly">
+                <svg viewBox="0 0 16 16" fill="none"><path d="M3 6.2h2.4L9 3.4v9.2L5.4 9.8H3v-3.6Z" fill="currentColor"/><path d="M11 5.5a4 4 0 0 1 0 5M12.8 3.8a6.4 6.4 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                Volly
+              </span>
+            </div>
+          </div>
+          <div class="desktop">
+            <div class="volly-window">
+              <div class="volly-head">
+                <div class="volly-title"><img src="assets/icons/volly-64.png" alt="">Volly</div>
+                <span class="live"><i></i>Live</span>
+              </div>
+              <div class="app-list">
+                <div class="app-row" data-app>
+                  <div class="app-top">
+                    <img class="app-icon" src="assets/icons/spotify.svg" alt="Spotify">
+                    <div class="app-name"><strong>Spotify</strong><small>PID: 612</small></div>
+                    <output class="volume-value">75%</output>
+                  </div>
+                  <div class="app-controls">
+                    <button class="mute" type="button" aria-label="Mute Spotify" aria-pressed="false">
+                      <svg class="icon-sound" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6h2.2L8 3.5v9L4.7 10H2.5V6Z" fill="currentColor"/><path d="M10.3 5.4a3.7 3.7 0 0 1 0 5.2M12 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                      <svg class="icon-muted" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6h2.2L8 3.5v9L4.7 10H2.5V6Z" fill="currentColor"/><path d="m10.5 6 3 3m0-3-3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    </button>
+                    <input class="volume" type="range" min="0" max="200" value="75" aria-label="Spotify volume" style="--fill:37.5%">
+                  </div>
+                  <div class="route-row">
+                    <select class="route-select" aria-label="Spotify output device">
+                      <option>AirPods Pro</option>
+                      <option>Follow System Default</option>
+                      <option>Studio Display</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="app-row" data-app>
+                  <div class="app-top">
+                    <img class="app-icon" src="assets/icons/safari.svg" alt="Safari">
+                    <div class="app-name"><strong>Safari</strong><small>PID: 408</small></div>
+                    <output class="volume-value boosted">160%</output>
+                  </div>
+                  <div class="app-controls">
+                    <button class="mute" type="button" aria-label="Mute Safari" aria-pressed="false">
+                      <svg class="icon-sound" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6h2.2L8 3.5v9L4.7 10H2.5V6Z" fill="currentColor"/><path d="M10.3 5.4a3.7 3.7 0 0 1 0 5.2M12 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                      <svg class="icon-muted" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6h2.2L8 3.5v9L4.7 10H2.5V6Z" fill="currentColor"/><path d="m10.5 6 3 3m0-3-3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    </button>
+                    <input class="volume boosted" type="range" min="0" max="200" value="160" aria-label="Safari volume" style="--fill:80%">
+                    <span class="boost-badge">Boost</span>
+                  </div>
+                  <div class="route-row">
+                    <select class="route-select" aria-label="Safari output device">
+                      <option>Studio Display</option>
+                      <option>Follow System Default</option>
+                      <option>AirPods Pro</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="app-row" data-app>
+                  <div class="app-top">
+                    <img class="app-icon" src="assets/icons/discord.svg" alt="Discord">
+                    <div class="app-name"><strong>Discord</strong><small>PID: 731</small></div>
+                    <output class="volume-value">40%</output>
+                  </div>
+                  <div class="app-controls">
+                    <button class="mute" type="button" aria-label="Mute Discord" aria-pressed="false">
+                      <svg class="icon-sound" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6h2.2L8 3.5v9L4.7 10H2.5V6Z" fill="currentColor"/><path d="M10.3 5.4a3.7 3.7 0 0 1 0 5.2M12 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                      <svg class="icon-muted" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6h2.2L8 3.5v9L4.7 10H2.5V6Z" fill="currentColor"/><path d="m10.5 6 3 3m0-3-3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    </button>
+                    <input class="volume" type="range" min="0" max="200" value="40" aria-label="Discord volume" style="--fill:20%">
+                  </div>
+                  <div class="route-row">
+                    <select class="route-select" aria-label="Discord output device">
+                      <option>Follow System Default</option>
+                      <option>AirPods Pro</option>
+                      <option>Studio Display</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div class="volly-foot">
+                <span class="device-label">Device: Studio Display</span>
+                <span class="settings-glyph" aria-hidden="true">⚙</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="spec-strip" aria-label="Technical specifications">
+      <div class="shell spec-grid">
+        <div class="spec"><span>Gain range</span><strong>0–200% per app</strong></div>
+        <div class="spec"><span>Audio path</span><strong>CoreAudio process taps</strong></div>
+        <div class="spec"><span>Routing</span><strong>Per-app output device</strong></div>
+        <div class="spec"><span>Storage</span><strong>Local UserDefaults</strong></div>
+      </div>
+    </aside>
+
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="shell">
+        <div class="section-head">
+          <p class="section-kicker">01 / Controls</p>
+          <h2 id="features-title">One mixer. Every app.</h2>
+          <p>Volly groups browser helper processes under the app you recognize, then remembers your volume, name, route, and mute choices for next time.</p>
+        </div>
+
+        <div class="bento">
+          <article class="card card-wide">
+            <div class="boost-layout">
+              <div>
+                <span class="card-tag">Gain</span>
+                <h3>Boost quiet apps to 200%</h3>
+                <p>Amplify a quiet call or media stream beyond the system limit. The slider and percentage turn orange whenever boost is active.</p>
+              </div>
+              <div>
+                <div class="boost-number">2×</div>
+                <div class="boost-caption">0.0–2.0 gain</div>
+              </div>
+            </div>
+            <div class="level-meter" aria-hidden="true">
+              <i style="--level:18%"></i><i style="--level:26%"></i><i style="--level:22%"></i><i style="--level:38%"></i><i style="--level:48%"></i><i style="--level:42%"></i><i style="--level:58%"></i><i style="--level:66%"></i><i style="--level:61%"></i><i style="--level:72%"></i><i style="--level:82%"></i><i style="--level:94%"></i>
+            </div>
+          </article>
+
+          <article class="card card-narrow">
+            <span class="card-tag">Routing</span>
+            <h3>Send each app to a different output</h3>
+            <p>Keep music on AirPods, a call on USB headphones, and everything else on your display speakers at the same time.</p>
+            <div class="route-map" aria-label="Example app output routes">
+              <div class="route-line">
+                <div class="route-app"><img src="assets/icons/spotify.svg" alt=""><span>Spotify</span></div>
+                <span class="route-arrow" aria-hidden="true">→</span>
+                <div class="route-device"><span>AirPods Pro</span></div>
+              </div>
+              <div class="route-line">
+                <div class="route-app"><img src="assets/icons/safari.svg" alt=""><span>Safari</span></div>
+                <span class="route-arrow" aria-hidden="true">→</span>
+                <div class="route-device"><span>Studio Display</span></div>
+              </div>
+              <div class="route-line">
+                <div class="route-app"><img src="assets/icons/discord.svg" alt=""><span>Discord</span></div>
+                <span class="route-arrow" aria-hidden="true">→</span>
+                <div class="route-device"><span>USB headphones</span></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card card-narrow">
+            <span class="card-tag">Persistence</span>
+            <h3>Rename apps and keep your names</h3>
+            <p>Turn a cryptic helper process into a label that makes sense. Custom names, volumes, routes, and hidden apps persist across launches.</p>
+            <div class="rename-demo">
+              <div class="rename-old">Google Chrome Helper</div>
+              <div class="rename-new"><span>YouTube</span><span class="saved-tag">Saved</span></div>
+            </div>
+          </article>
+
+          <article class="card card-wide">
+            <div class="driver-layout">
+              <div class="zero">0</div>
+              <div>
+                <span class="card-tag">User space</span>
+                <h3>No audio drivers to install</h3>
+                <p>Volly uses Apple’s CoreAudio process taps entirely in user space. There is no kernel extension, system extension, or virtual loopback device to manage.</p>
+              </div>
+            </div>
+            <div class="driver-list">
+              <div class="driver-row"><span>Kernel extensions</span><span>None</span></div>
+              <div class="driver-row"><span>System extensions</span><span>None</span></div>
+              <div class="driver-row"><span>Virtual audio devices</span><span>None</span></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section code-section" id="how-it-works" aria-labelledby="how-title">
+      <div class="shell code-grid">
+        <div>
+          <p class="section-kicker">02 / Audio path</p>
+          <h2 id="how-title">From process tap to speaker.</h2>
+          <p class="section-head" style="margin:0;color:var(--muted);font-size:16px;line-height:1.8;">Volly captures one app’s audio, mutes the original stream, and plays a scaled copy through the output you choose.</p>
+          <div class="steps">
+            <article class="step"><span class="step-num">01</span><div><h3>Target one process</h3><p><code>CATapDescription</code> uses inverted exclusivity to tap only the selected app.</p></div></article>
+            <article class="step"><span class="step-num">02</span><div><h3>Mute the original</h3><p>The process tap suppresses the app’s normal output so only Volly’s mix is heard.</p></div></article>
+            <article class="step"><span class="step-num">03</span><div><h3>Build a private aggregate</h3><p>CoreAudio pairs the tap with your chosen physical output device.</p></div></article>
+            <article class="step"><span class="step-num">04</span><div><h3>Scale PCM in real time</h3><p>The IO callback multiplies audio frames by a gain from 0.0 to 2.0, or zero when muted.</p></div></article>
+          </div>
+        </div>
+
+        <div class="code-window">
+          <div class="code-bar"><span>AudioEngine.swift</span><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>
+          <pre><code><span class="code-keyword">let</span> tap = <span class="code-type">CATapDescription</span>(
+  stereoGlobalTapButExcludeProcesses: [processObjectID]
+)
+tap.muteBehavior = <span class="code-value">.muted</span>
+tap.isPrivate = <span class="code-value">true</span>
+tap.isExclusive = <span class="code-value">false</span>
+
+<span class="code-type">AudioHardwareCreateProcessTap</span>(tap, &amp;tapID)
+<span class="code-type">AudioHardwareCreateAggregateDevice</span>(
+  description, &amp;deviceID
+)
+
+<span class="code-type">AudioDeviceCreateIOProcIDWithBlock</span>(
+  &amp;ioProcID, deviceID, ioQueue
+) { input, output <span class="code-keyword">in</span>
+  <span class="code-keyword">let</span> gain = muted ? <span class="code-value">0.0</span> : <span class="code-type">Float</span>(volume)
+  <span class="code-comment">// 0.0 ... 2.0, applied to PCM frames</span>
+  processAudio(input: input, output: output, gain: gain)
+}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="privacy" aria-labelledby="privacy-title">
+      <div class="shell privacy-grid">
+        <div class="privacy-copy">
+          <p class="section-kicker">03 / Local by default</p>
+          <h2 id="privacy-title">Your audio stays on your Mac.</h2>
+          <p>Volly has no account system, analytics, advertising, or cloud sync. Audio is processed locally through CoreAudio. The only permission it needs is the audio-capture access managed by macOS.</p>
+          <p>Your names, volumes, routes, and hidden apps stay in local preferences. You can revoke permission in System Settings or clear Volly’s preferences from its settings menu.</p>
+        </div>
+        <div class="privacy-table">
+          <div class="privacy-row"><span>Processing</span><span>On-device CoreAudio</span></div>
+          <div class="privacy-row"><span>Account</span><span>Not required</span></div>
+          <div class="privacy-row"><span>Analytics</span><span>None</span></div>
+          <div class="privacy-row"><span>Preferences</span><span>UserDefaults on this Mac</span></div>
+          <div class="privacy-row"><span>Permission</span><span>Audio capture, managed by macOS</span></div>
+          <div class="privacy-row"><span>Network audio</span><span>Never uploaded</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section download-section" id="download" aria-labelledby="download-title">
+      <div class="shell">
+        <div class="download-card">
+          <div>
+            <h2 id="download-title">Give every app its own fader.</h2>
+            <p>Download Volly 1.2 for macOS 14.2 or later. It is free to download and ready to build from source.</p>
+          </div>
+          <a class="btn btn-dark" href="https://github.com/viperwraith47/Volly/releases/download/v1.2/Volly_v1.2.dmg" target="_blank" rel="noopener noreferrer">
+            Download Volly
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M3 12.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </div>
+
+        <div class="install-grid">
+          <article class="install-item"><span>01</span><h3>Install</h3><p>Open <code>Volly_v1.2.dmg</code> and drag Volly to Applications.</p></article>
+          <article class="install-item"><span>02</span><h3>Allow audio capture</h3><p>Grant access in System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording, then relaunch.</p></article>
+          <article class="install-item"><span>03</span><h3>Build from source</h3><p>Clone the repository and run <code>./build.sh</code> with a full Xcode installation. The script creates <code>Volly.dmg</code>.</p></article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span class="footer-brand"><img src="assets/icons/volly-128.png" alt="">Volly · Per-app audio for macOS</span>
+      <nav class="footer-links" aria-label="Footer navigation">
+        <a href="https://github.com/viperwraith47/Volly" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/viperwraith47/Volly/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/viperwraith47/Volly#readme" target="_blank" rel="noopener noreferrer">Build guide</a>
+        <a href="https://github.com/viperwraith47" target="_blank" rel="noopener noreferrer">Viperwraith47</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll('[data-app]').forEach((row) => {
+      const slider = row.querySelector('.volume');
+      const output = row.querySelector('.volume-value');
+      const mute = row.querySelector('.mute');
+      const appName = row.querySelector('.app-name strong').textContent;
+      let badge = row.querySelector('.boost-badge');
+
+      function renderVolume() {
+        const value = Number(slider.value);
+        const boosted = value > 100;
+        output.textContent = value + '%';
+        output.classList.toggle('boosted', boosted);
+        slider.classList.toggle('boosted', boosted);
+        slider.style.setProperty('--fill', (value / 2) + '%');
+        if (boosted && !badge) {
+          badge = document.createElement('span');
+          badge.className = 'boost-badge';
+          badge.textContent = 'Boost';
+          row.querySelector('.app-controls').append(badge);
+        } else if (!boosted && badge) {
+          badge.remove();
+          badge = null;
+        }
+      }
+
+      slider.addEventListener('input', renderVolume);
+      mute.addEventListener('click', () => {
+        const muted = row.classList.toggle('is-muted');
+        mute.setAttribute('aria-pressed', String(muted));
+        mute.setAttribute('aria-label', (muted ? 'Unmute ' : 'Mute ') + appName);
+      });
+    });
+  </script>
+</body>
+</html>
